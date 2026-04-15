@@ -1,0 +1,16 @@
+# Secrets and environments
+.env
+.env.*
+venv/
+.agents/
+
+# Python cache
+__pycache__/
+**/__pycache__/
+*.pyc
+
+# Application data and logs
+Transcriptions/
+_diag_audio/
+*.log
+.always_allow.json

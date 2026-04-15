@@ -1,0 +1,17 @@
+# ── Audio capture (local) ─────────────────────────────────────────────────────
+PyAudioWPatch          # WASAPI loopback capture on Windows
+resemblyzer            # Fallback local speaker ID (legacy, not used with Modal pipeline)
+numpy
+scipy
+librosa                # High-quality resampling in AudioCapture
+
+# ── Modal cloud client ────────────────────────────────────────────────────────
+modal                  # Modal SDK + CLI (run: modal token new)
+requests               # HTTP POST audio chunks to Modal endpoint
+
+# ── UI / System tray ─────────────────────────────────────────────────────────
+customtkinter
+pystray
+Pillow
+psutil
+pywin32
