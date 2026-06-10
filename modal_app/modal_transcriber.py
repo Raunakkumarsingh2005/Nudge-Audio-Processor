@@ -125,10 +125,18 @@ class TranscriptionSegment:
             "language_detected": self.language_detected,
         }
 
-    def to_kafka_message(self, session_id: str, chunk_id: int) -> dict:
+    def to_kafka_message(
+        self,
+        session_id: str,
+        chunk_id: int,
+        user_id: str = "",
+        is_final: bool = False,
+    ) -> dict:
         """Format for the Java backend Kafka consumer."""
         return {
             "sessionId":        session_id,
+            "userId":           user_id,      # Required on first chunk; backend ignores after meeting creation
+            "isFinal":          is_final,     # True only on last chunk of the session
             "chunkId":          chunk_id,
             "speaker":          self.speaker,
             "text":             self.text,
@@ -234,6 +242,8 @@ class Transcriber:
         audio_file = form.get("audio")
         chunk_id   = int(form.get("chunk_id", 0))
         session_id = form.get("session_id", "unknown")
+        user_id    = form.get("user_id", "")          # UUID string from the desktop client
+        is_final   = form.get("is_final", "false").lower() == "true"  # True on last chunk
 
         if audio_file is None:
             return JSONResponse(
@@ -273,7 +283,7 @@ class Transcriber:
 
         # ── Publish to Kafka ──────────────────────────────────────────────────
         if segments:
-            self._publish_to_kafka(segments, session_id, chunk_id)
+            self._publish_to_kafka(segments, session_id, chunk_id, user_id, is_final)
 
         processing_ms = int((time.time() - t_start) * 1000)
         print(f"[Modal] Chunk #{chunk_id} done — {len(segments)} segments, "
@@ -388,6 +398,8 @@ class Transcriber:
         segments: list[TranscriptionSegment],
         session_id: str,
         chunk_id: int,
+        user_id: str = "",
+        is_final: bool = False,
     ) -> None:
         """
         Publish one Kafka message per segment to the configured topic.
@@ -395,7 +407,7 @@ class Transcriber:
         Silently skips if KAFKA_BOOTSTRAP_SERVERS is not set yet.
         """
         bootstrap_servers = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "")
-        topic             = os.environ.get("KAFKA_TOPIC", "meeting-transcripts")
+        topic             = os.environ.get("KAFKA_TOPIC", "meeting-transcriptions")
 
         if not bootstrap_servers:
             print(
@@ -418,7 +430,7 @@ class Transcriber:
         try:
             producer = KafkaProducer(**producer_config)
             for seg in segments:
-                msg = seg.to_kafka_message(session_id, chunk_id)
+                msg = seg.to_kafka_message(session_id, chunk_id, user_id, is_final)
                 producer.send(topic, value=msg)
                 print(
                     f"[Modal] Kafka → {topic}: "

@@ -97,12 +97,19 @@ class MeetingDetector:
                 scan_count += 1
                 detected = self.scan_once()
 
-                if detected and self._current_meeting is None:
-                    # New meeting detected
-                    self._current_meeting = detected
-                    logger.info("[MeetingDetector._loop] NEW meeting detected: '%s' (scan #%d)", detected, scan_count)
-                    if self._on_meeting_detected:
-                        self._on_meeting_detected(detected)
+                if detected:
+                    if self._current_meeting is None:
+                        # New meeting detected
+                        self._current_meeting = detected
+                        logger.info("[MeetingDetector._loop] NEW meeting detected: '%s' (scan #%d)", detected, scan_count)
+                        if self._on_meeting_detected:
+                            self._on_meeting_detected(detected)
+                    elif detected != self._current_meeting:
+                        # Title changed or switched to a different meeting
+                        logger.info("[MeetingDetector._loop] Meeting transitioned from '%s' to '%s' (scan #%d)", self._current_meeting, detected, scan_count)
+                        self._current_meeting = detected
+                        if self._on_meeting_detected:
+                            self._on_meeting_detected(detected)
 
                 elif not detected and self._current_meeting is not None:
                     # Meeting ended
@@ -171,7 +178,9 @@ class MeetingDetector:
                     if title:
                         for kw in config.BROWSER_MEETING_KEYWORDS:
                             if kw.lower() in title.lower():
-                                found.append(f"Web Meeting ({kw.split()[0]})")
+                                import re
+                                clean_title = re.sub(r'^\(\d+\)\s*', '', title).strip()
+                                found.append(f"Web Meeting: {clean_title}")
                                 return
             except Exception:
                 pass

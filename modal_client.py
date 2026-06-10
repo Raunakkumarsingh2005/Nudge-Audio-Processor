@@ -21,6 +21,7 @@ from typing import Callable, Optional
 import numpy as np
 import requests
 
+import auth
 import config
 from transcription_engine import TranscribedSegment  # Reuse dataclass
 
@@ -54,6 +55,7 @@ class ModalClient:
         self._chunk_index = 0
         self._session_id: Optional[str] = None
         self._recording_start_time: Optional[float] = None
+        self._user_id: Optional[str] = None   # Loaded from credentials at start()
         logger.info(
             "[ModalClient.__init__] Initialized (endpoint=%s)",
             config.MODAL_ENDPOINT_URL or "NOT CONFIGURED",
@@ -66,6 +68,16 @@ class ModalClient:
         if self._running:
             logger.warning("[ModalClient.start] Already running — ignoring")
             return
+
+        # Load userId from persisted credentials (set by auth.ensure_logged_in())
+        _, self._user_id = auth.get_credentials()
+        if not self._user_id:
+            logger.warning(
+                "[ModalClient.start] No userId in credentials — "
+                "Kafka messages will be sent without userId. "
+                "Call auth.ensure_logged_in() before starting."
+            )
+
         self._session_id = str(uuid.uuid4())
         self._running = True
         self._chunk_index = 0
@@ -75,8 +87,9 @@ class ModalClient:
         )
         self._thread.start()
         logger.info(
-            "[ModalClient.start] Sender thread started (session_id=%s, endpoint=%s)",
+            "[ModalClient.start] Sender thread started (session_id=%s, user_id=%s, endpoint=%s)",
             self._session_id,
+            self._user_id,
             config.MODAL_ENDPOINT_URL,
         )
 
@@ -114,7 +127,15 @@ class ModalClient:
                 continue
 
             if chunk is None:
-                logger.info("[ModalClient._worker] Received sentinel — exiting")
+                # Sentinel received — this was the last chunk.
+                # If we already sent at least one non-silent chunk, the last
+                # sent chunk already carries its normal is_final=False.
+                # We need to send a termination signal so the backend flips
+                # the meeting to PROCESSING.  We do this by setting a flag
+                # that the NEXT send or a special empty-but-final message uses.
+                # Simplest correct approach: send is_final=True on the sentinel.
+                logger.info("[ModalClient._worker] Received sentinel — sending isFinal signal and exiting")
+                self._send_is_final_signal()
                 break
 
             chunk_start_time = self._chunk_index * config.AUDIO_CHUNK_DURATION
@@ -191,6 +212,30 @@ class ModalClient:
 
     def _send_to_modal(self, wav_bytes: bytes, chunk_id: int) -> Optional[dict]:
         """POST WAV bytes to Modal endpoint, return parsed JSON or None on error."""
+        return self._post_to_modal(
+            wav_bytes=wav_bytes,
+            chunk_id=chunk_id,
+            is_final=False,
+        )
+
+    def _send_is_final_signal(self) -> None:
+        """
+        Send a minimal POST to Modal signalling the end of the recording session.
+        This carries is_final=True so the backend flips the meeting to PROCESSING.
+        We send a tiny silent WAV (100ms of silence) to satisfy the audio field
+        requirement of the endpoint.
+        """
+        import numpy as np
+        silence = np.zeros(int(config.AUDIO_SAMPLE_RATE * 0.1), dtype=np.float32)
+        wav_bytes = self._numpy_to_wav(silence, config.AUDIO_SAMPLE_RATE)
+        logger.info(
+            "[ModalClient._send_is_final_signal] Sending isFinal=true for session %s",
+            self._session_id,
+        )
+        self._post_to_modal(wav_bytes=wav_bytes, chunk_id=self._chunk_index + 1, is_final=True)
+
+    def _post_to_modal(self, wav_bytes: bytes, chunk_id: int, is_final: bool = False) -> Optional[dict]:
+        """POST WAV bytes to Modal endpoint, return parsed JSON or None on error."""
         headers = {}
         if config.MODAL_AUTH_TOKEN:
             headers["Authorization"] = f"Bearer {config.MODAL_AUTH_TOKEN}"
@@ -201,8 +246,10 @@ class ModalClient:
                 config.MODAL_ENDPOINT_URL,
                 files={"audio": ("audio_chunk.wav", wav_bytes, "audio/wav")},
                 data={
-                    "chunk_id": str(chunk_id),
+                    "chunk_id":  str(chunk_id),
                     "session_id": self._session_id,
+                    "user_id":   self._user_id or "",
+                    "is_final":  "true" if is_final else "false",
                 },
                 headers=headers,
                 timeout=config.MODAL_REQUEST_TIMEOUT,
@@ -211,24 +258,24 @@ class ModalClient:
             resp.raise_for_status()
             result = resp.json()
             logger.info(
-                "[ModalClient._send_to_modal] Chunk #%d HTTP %.0fms → %d segs",
-                chunk_id, elapsed * 1000, len(result.get("segments", [])),
+                "[ModalClient._post_to_modal] Chunk #%d HTTP %.0fms → %d segs (is_final=%s)",
+                chunk_id, elapsed * 1000, len(result.get("segments", [])), is_final,
             )
             return result
 
         except requests.exceptions.Timeout:
             logger.error(
-                "[ModalClient._send_to_modal] Timeout for chunk #%d (limit=%ds)",
+                "[ModalClient._post_to_modal] Timeout for chunk #%d (limit=%ds)",
                 chunk_id, config.MODAL_REQUEST_TIMEOUT,
             )
         except requests.exceptions.HTTPError as e:
             logger.error(
-                "[ModalClient._send_to_modal] HTTP %s for chunk #%d: %s",
+                "[ModalClient._post_to_modal] HTTP %s for chunk #%d: %s",
                 e.response.status_code if e.response else "?", chunk_id, e,
             )
         except requests.exceptions.RequestException as e:
             logger.error(
-                "[ModalClient._send_to_modal] Network error for chunk #%d: %s", chunk_id, e
+                "[ModalClient._post_to_modal] Network error for chunk #%d: %s", chunk_id, e
             )
         return None
 

@@ -4,6 +4,7 @@ All tunable settings for the application.
 """
 
 import os
+import pathlib
 
 # ─── Paths ────────────────────────────────────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -59,12 +60,26 @@ BROWSER_PROCESSES = ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"]
 BROWSER_MEETING_KEYWORDS = [
     "Meet -",               # Google Meet
     "meet.google.com",      # Google Meet URL in title
-    "Zoom Meeting",         # Zoom in browser
+    "Zoom",                 # Zoom in browser ('Zoom' catches 'Launch Meeting - Zoom', etc.)
     "Microsoft Teams",      # Teams web
 ]
 
 # ─── "Always Allow" Persistence ──────────────────────────────────────────────
 ALWAYS_ALLOW_FILE = os.path.join(BASE_DIR, ".always_allow.json")
+
+# ─── Nudge Backend Integration ───────────────────────────────────────────────
+# URL of the running Spring Boot backend (no trailing slash)
+NUDGE_BACKEND_URL = "http://localhost:8080"
+
+# Port that the desktop app's OAuth2 callback listener binds to.
+# Must match the redirect URI registered in the Spring backend:
+#   http://localhost:9876/callback
+NUDGE_CALLBACK_PORT = 9876
+
+# Where the JWT + userId are persisted between app restarts
+NUDGE_CREDENTIALS_PATH: pathlib.Path = (
+    pathlib.Path.home() / ".nudge" / "credentials.json"
+)
 
 # ─── UI ───────────────────────────────────────────────────────────────────────
 APP_NAME = "Nudge Audio Processor"

@@ -27,7 +27,7 @@ modal secret create huggingface-token HF_TOKEN=hf_YOUR_TOKEN_HERE
 # Kafka credentials (fill in when you have your broker details)
 modal secret create kafka-credentials \
   KAFKA_BOOTSTRAP_SERVERS= \
-  KAFKA_TOPIC=meeting-transcripts \
+  KAFKA_TOPIC=meeting-transcriptions \
   KAFKA_SASL_USERNAME=YOUR_API_KEY \
   KAFKA_SASL_PASSWORD=YOUR_API_SECRET
 ```
@@ -35,8 +35,8 @@ modal secret create kafka-credentials \
 > For **unauthenticated / local Kafka**, leave SASL username/password blank:
 > ```bash
 > modal secret create kafka-credentials \
->   KAFKA_BOOTSTRAP_SERVERS=xbpzc-2401-4900-1c54-f8e3-7165-929e-f66a-6fbf.run.pinggy-free.link:33659 \
->   KAFKA_TOPIC=meeting-transcripts \
+>   KAFKA_BOOTSTRAP_SERVERS= \
+>   KAFKA_TOPIC=meeting-transcriptions \
 >   KAFKA_SASL_USERNAME= \
 >   KAFKA_SASL_PASSWORD=
 > ```
@@ -44,7 +44,7 @@ modal secret create kafka-credentials \
 ### 4. Deploy
 
 ```bash
-modal deploy modal_app/modal_transcriber.py
+  modal deploy modal_app/modal_transcriber.py
 ```
 
 Copy the printed HTTPS URL → paste into `config.py` as `MODAL_ENDPOINT_URL`.
@@ -72,13 +72,15 @@ Each transcribed segment produces one Kafka message:
 
 ```json
 {
-  "sessionId":       "550e8400-e29b-41d4-a716-446655440000",
-  "chunkId":         42,
-  "speaker":         "SPEAKER_00",
-  "text":            "Let us review the quarterly numbers.",
-  "startMs":         1200,
-  "endMs":           3500,
+  "sessionId":        "550e8400-e29b-41d4-a716-446655440000",
+  "userId":           "f3a1b2c4-0000-0000-0000-aabbccddeeff",
+  "isFinal":          false,
+  "chunkId":          42,
+  "speaker":          "SPEAKER_00",
+  "text":             "Let us review the quarterly numbers.",
+  "startMs":          1200,
+  "endMs":            3500,
   "detectedLanguage": "hi",
-  "timestamp":       "2026-04-11T08:25:00Z"
+  "timestamp":        "2026-04-11T08:25:00Z"
 }
 ```

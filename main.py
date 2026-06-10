@@ -11,6 +11,7 @@ import threading
 import time
 
 import config
+import auth
 from meeting_detector import MeetingDetector
 from audio_capture import AudioCapture
 from modal_client import ModalClient          # Cloud pipeline: Whisper large-v3 on Modal T4
@@ -69,6 +70,7 @@ class NudgeAudioProcessor:
         )
 
         self._is_recording = False
+        self._ignored_meetings: set[str] = set()
         self._shutdown_event = threading.Event()
         logger.info("[NudgeAudioProcessor.__init__] All modules initialized")
 
@@ -84,6 +86,22 @@ class NudgeAudioProcessor:
         logger.info("  Audio: rate=%d, chunk=%ds, silence_threshold=%.4f",
                     config.AUDIO_SAMPLE_RATE, config.AUDIO_CHUNK_DURATION, config.SILENCE_THRESHOLD)
         logger.info("=" * 50)
+
+        # Ensure the user is authenticated with the Nudge backend.
+        # On first run this opens the browser for Google login.
+        # On subsequent runs it loads the saved JWT + userId from disk.
+        logger.info("[NudgeAudioProcessor.run] Ensuring user is authenticated...")
+        try:
+            auth.ensure_logged_in()
+            _, user_id = auth.get_credentials()
+            logger.info("[NudgeAudioProcessor.run] Authenticated as userId=%s", user_id)
+        except Exception as exc:
+            logger.error(
+                "[NudgeAudioProcessor.run] Authentication failed: %s — "
+                "Kafka messages will not carry userId. "
+                "Make sure the Spring backend is running at %s.",
+                exc, config.NUDGE_BACKEND_URL,
+            )
 
         # Ensure output directory
         os.makedirs(config.TRANSCRIPTION_DIR, exist_ok=True)
@@ -112,6 +130,9 @@ class NudgeAudioProcessor:
 
     def _handle_meeting_detected(self, meeting_name: str):
         """Called (from detector thread) when a meeting app is detected."""
+        if meeting_name in self._ignored_meetings:
+            return
+
         logger.info("[NudgeAudioProcessor._handle_meeting_detected] Meeting detected: '%s' (currently_recording=%s)", meeting_name, self._is_recording)
 
         if self._is_recording:
@@ -133,6 +154,7 @@ class NudgeAudioProcessor:
             self._start_recording(meeting_name)
         else:
             logger.info("[NudgeAudioProcessor._handle_meeting_detected] User declined transcription for '%s'", meeting_name)
+            self._ignored_meetings.add(meeting_name)
             self._ui.show_notification(
                 config.APP_NAME,
                 f"Skipped transcription for {meeting_name}",
